@@ -1,0 +1,47 @@
+{
+  "episode_sha256": "2c2624f7ebf9ffc2e12aa0ab180e9a0a0935bb80d4746169417e8471fd0f16dd",
+  "files": {
+    "NOTICE.md": {
+      "sha256": "613c2a15016fed8192315afa93e17db537906532fe48065950b62973906c1466",
+      "size": 1156
+    },
+    "mp3d/2azQ1b91cZZ/2azQ1b91cZZ.glb": {
+      "sha256": "982d3028b6fa82ca63930122065597171c8a8e84b17fe4926f67d9489a321444",
+      "size": 89064932
+    },
+    "mp3d/2azQ1b91cZZ/2azQ1b91cZZ.navmesh": {
+      "sha256": "7f64fd59beee93adb11772256ebc0894ebb91024cd8504559f7ee904b80b4f49",
+      "size": 118168
+    },
+    "mp3d/8194nk5LbLH/8194nk5LbLH.glb": {
+      "sha256": "40a745d677562da1697de9a5faaeaa51f39e066ffec0fd2b0772f1a3738d7229",
+      "size": 30716248
+    },
+    "mp3d/8194nk5LbLH/8194nk5LbLH.navmesh": {
+      "sha256": "888bbdf1f17cab353c06a143f753fec7ce1ce3dfae5919c0fafb4cbbfd5b0f06",
+      "size": 34820
+    },
+    "mp3d/EU6Fwq7SyZv/EU6Fwq7SyZv.glb": {
+      "sha256": "57aef31e1667b6c078b0c722dee83a7e3b616e4f69d0006de5c47cba78507c38",
+      "size": 78869180
+    },
+    "mp3d/EU6Fwq7SyZv/EU6Fwq7SyZv.navmesh": {
+      "sha256": "1be0a640e0cfa0af6c01f633191b33a7e1fc58616d33c80b24830a7f0a054a6f",
+      "size": 70956
+    },
+    "mp3d/QUCTc6BB5sX/QUCTc6BB5sX.glb": {
+      "sha256": "8c7b2e79be1632775498206640023831e918d88af80023a00c278694d04ec58f",
+      "size": 91240696
+    },
+    "mp3d/QUCTc6BB5sX/QUCTc6BB5sX.navmesh": {
+      "sha256": "5550366a4b7ce8817c3ce4aa69ba21b2e0b30dce7e4075911f57f0528a2395cc",
+      "size": 143328
+    },
+    "val_unseen.json.gz": {
+      "sha256": "1fc4fd1cddf5b7d3a2f5b7254026bdb86e821c7fc103fe0f139509dc55fb620f",
+      "size": 71043
+    }
+  },
+  "oid": "c0d220203860706edcc906f391098008a477ff16fa4182153f5a83bc66a6e98c",
+  "size": 290344960
+}

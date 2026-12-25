@@ -164,7 +164,8 @@ def run(args):
     gpu_ids = gpu_ids[: min(len(panel), 4)]
     if len(set(gpu_ids)) != len(gpu_ids) or not all(gpu_ids):
         raise ValueError("Expected 1 to 4 visible GPUs")
-    out = Path(tempfile.mkdtemp(dir=args.checkpoint.parent, prefix=f"eval-{len(panel)}-"))
+    parent = getattr(args, "output_parent", args.checkpoint.parent)
+    out = Path(tempfile.mkdtemp(dir=parent, prefix=f"eval-{len(panel)}-"))
     print("Rollouts", out, flush=True)
     (out / "panel.json").write_text(json.dumps(panel, indent=2) + "\n")
     env.update(
@@ -245,6 +246,7 @@ def run(args):
     result = score(out, panel, args.update)
     atomic_json(out / "summary.json", result)
     print("TREE4 EVAL", json.dumps(result), flush=True)
+    return out
 
 
 if __name__ == "__main__":

@@ -18,3 +18,13 @@ third_party/
 *.bin
 wandb/
 runs/
+
+# Private panel, Habitat scenes and rollout outputs belong outside version control.
+*.tar
+*.glb
+*.navmesh
+*.json.gz
+eval-128-*/
+eval-4-*/
+selection-b128/
+robotwin/
