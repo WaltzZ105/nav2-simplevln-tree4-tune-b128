@@ -1,0 +1,17 @@
+{
+  "accumulation": 27,
+  "dp": 4,
+  "execution_policy": "fixed_dp4_pad4_v1",
+  "extra_filler_per_step": 4,
+  "index": "7af585a2b79b209cfeeb44281971c84edc8602cf1064d83ffa5ea3c1b7830a0e",
+  "logical_global_batch": 320,
+  "micro": 3,
+  "model": "23b12388d6c5267dca955940f91696a01bc905d67ceb4acfc0f37f5569654913",
+  "optimizer": "replicated-adamw-v1",
+  "physical_global_batch": 324,
+  "recompute_layers": 12,
+  "schema": "tree4-r2-q512-simplevln-r4-48-12-bf16-v1",
+  "smoke": false,
+  "source8_sha256": "805fe81395ccbbdf22993c2e809e6832b23d521aabe8fa17f1e34bc7b84bf5c7",
+  "steps": 9039
+}

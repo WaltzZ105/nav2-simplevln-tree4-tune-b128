@@ -1,0 +1,21 @@
+# Python 3.12. Install torch and Transformer Engine using install.sh.
+transformers==5.20.2
+tokenizers==0.23.3
+huggingface-hub==1.33.0
+safetensors==0.8.0
+modelscope==1.40.3
+datasets==4.8.4
+accelerate==1.15.0
+peft==0.19.1
+trl==0.29.1
+megatron-core==0.18.0
+mcore-bridge==1.7.0
+qwen-vl-utils==0.0.14
+flash-linear-attention==0.4.2
+fla-core==0.4.2
+numpy==2.4.2
+Pillow==11.3.0
+einops==0.8.2
+tensorboard==2.22.0
+onnx==1.24.0
+onnx-ir==1.2.0
