@@ -1,12 +1,39 @@
 # NAV2 × SimpleVLN · Tree4 调参实验
 
-**请直接使用上次的 Tree4 r2 原树数据、全量视觉缓存、索引和 Qwen3.5-4B 基座。** 这轮从基座第 0 步开始，检验较小的全局 batch、较大的 LoRA 容量及分组学习率。没有追加纠偏数据。无需重采图片、重建树或重新提取特征。上次全局 320 的最终权重和断点保留作对照。
+**本轮调参只用 2026 年 12 月 20 日生成的 Tree4 r2 原树数据（加入额外纠偏样本之前）。** 复用这份数据对应的全量视觉缓存、索引和 Qwen3.5-4B 基座，从基座第 0 步开始训练。无需重采图片、重建树或重新提取特征。基线的最终权重和断点仅作对照。
+
+## 训练数据核对
+
+指定数据集为 [`WaltzZ105/nav2-tree4-r2-simplevln-20261220`](https://huggingface.co/datasets/WaltzZ105/nav2-tree4-r2-simplevln-20261220/tree/4f505ea9dcaff6b22b6efb592eeaec257de04f00)，固定使用下方的 `dataset_revision`。这份数据对应 **2026 年 12 月 22 日的 SimpleVLN 视觉历史基线**（`a70f1a2`，全局 batch 320，9,039 步）。可直接查阅该次训练保存的 [DATA_IDENTITY.json](https://huggingface.co/AlienHu/nav2-simplevln-tree4-20261222-a70f1a2/blob/521b4ad144765a1593ad48fc7fc408967b774d83/DATA_IDENTITY.json)。日期分别指数据生成日和基线实验日。
+
+**请排除** 追加 81,712 条纠偏样本的版本、后续扩充纠偏版、旧版约 907 万条的 Chunk3 数据及其裁剪版。多份数据都可能使用相同的采样预算，选目录时请核对以下字段。
+
+```json
+{
+  "dataset_repo": "WaltzZ105/nav2-tree4-r2-simplevln-20261220",
+  "dataset_revision": "4f505ea9dcaff6b22b6efb592eeaec257de04f00",
+  "policy": "tree4_90deg_stride4_r2_q512_simplevln_rgb8_v1",
+  "source8_sha256": "805fe81395ccbbdf22993c2e809e6832b23d521aabe8fa17f1e34bc7b84bf5c7",
+  "index_sha256": "7af585a2b79b209cfeeb44281971c84edc8602cf1064d83ffa5ea3c1b7830a0e",
+  "query_ids_sha256": "dfc6b227ceab40ea006080da3dd59b93115788eb172c30303569a7060f3e5275"
+}
+```
+
+| 本地核对位置 | 预期内容 |
+|---|---|
+| `$NAV2_DATA/nav2-tree4-20261220-r2/READY.json` | `complete=true`，`version=tree4_90deg_stride4_r2`。共 2,892,312 行，其中 R2R 898,144 行、RxR 1,994,168 行 |
+| `$NAV2_DATA/nav2-tree4-20261220-r2/grid/query_ids_512.npy` | SHA-256 对应 `query_ids_sha256` |
+| `$NAV2_DATA/nav2-tree4-q512-b320-1220/runs/mild/batches_source8.npy` | SHA-256 对应 `source8_sha256`。保留原文件名和顺序，本轮由脚本在内存中切为 128 条一批 |
+| `$NAV2_WORK/full/index/ready.json` | 文件 SHA-256 对应 `index_sha256`。全量索引有 3,960,505 张图，`smoke=false` |
+| `$NAV2_WORK/full/features/ready.json` | `schema`、`model`、`index` 与 [基线配置](config/peer_dp4.json) 同名字段一致。全量缓存有 3,868 个分片 |
+
+配置好下方路径后，在仓库根目录运行 **`bash tune.sh check`** 可单独核对数据，不会启动训练。命令应正常退出并输出含 `verified` 的 JSON。核验包括原树协议、网格、采样顺序、基座和索引指纹，以及缓存分片的记录、大小和时间戳。它不会逐字节重读所有图像和缓存。若不匹配，请先核对 `NAV2_DATA`、`NAV2_WORK` 和 `NAV2_MODEL`，保留现有数据和校验值。
+
+## 训练配置与启动
 
 **全局 batch 固定 128，训练 22,597 步。** 单机数据并行。训练脚本根据显式选定的 GPU 数和单卡 batch 计算梯度累积次数，不限定显卡型号。需要原训练环境支持的 NVIDIA GPU、原生 BF16 和足够的单卡显存。新卡请先跑内置三步检查。
 
-## 直接跑
-
-在上次的 Python 3.12 环境中执行。把四个路径替换成已有目录，再把 `CUDA_VISIBLE_DEVICES` 改成这次实际分到的卡。已经设置好的数据、模型和工作目录环境变量可以保留。
+在上述基线使用的 Python 3.12 环境中执行。把四个路径替换成已有目录，再把 `CUDA_VISIBLE_DEVICES` 改成这次实际分到的卡。已经设置好的数据、模型和工作目录环境变量可以保留。
 
 ```bash
 git clone https://github.com/WaltzZ105/nav2-simplevln-tree4-tune-b128.git
@@ -24,15 +51,21 @@ export NAV2_MICRO=2
 export NAV2_EVAL=0
 
 bash tune.sh plan
+bash tune.sh check
+```
+
+确认输出与上面的数据版本一致后，再执行完整调参实验。
+
+```bash
 bash tune.sh start
 ```
 
 | 路径 | 应当能在其中找到 |
 |---|---|
-| `NAV2_PEER_ROOT` | 上一次代码中的 `third_party/ms-swift` 和 `third_party/SimpleVLN`。若依赖单独安装，可沿用原来的 `PYTHONPATH` 和 `SIMPLEVLN_ROOT` |
+| `NAV2_PEER_ROOT` | 基线代码目录中的 `third_party/ms-swift` 和 `third_party/SimpleVLN`。若依赖单独安装，可沿用原来的 `PYTHONPATH` 和 `SIMPLEVLN_ROOT` |
 | `NAV2_DATA` | `nav2-tree4-20261220-r2/`、`nav2-simplevln-tree4-prep-1220/` 及 `nav2-tree4-q512-b320-1220/` 的共同父目录 |
 | `NAV2_WORK` | 原 `full/index/ready.json` 及 `full/features/ready.json` 所在工作区的根目录，路径末尾不要加 `full` |
-| `NAV2_MODEL` | 上次 Qwen3.5-4B 基座的配置、分词器和权重 |
+| `NAV2_MODEL` | 基线 Qwen3.5-4B 基座的配置、分词器和权重 |
 
 `plan` 只显示配置。核对 `logical_global_batch` 和 `physical_global_batch` 都为 128。`start` 会依次执行 CPU 测试、数据校验、独立试跑两步、恢复一步、验证导出，再从基座开始正式训练。前置检查失败即退出，不会重建缓存或擅自调整单卡 batch。首次全训建议为输出预留 90 GiB 以上磁盘空间，日志和评测另计。
 
@@ -86,9 +119,9 @@ bash tune.sh check && bash tune.sh probe && bash tune.sh probe-resume &&
 
 `switch` 在独立目录继续原样本位置和优化器状态，保留原目录。仅允许改变卡数、单卡 batch 和对应的累积次数。新增的进程使用本次初始化的随机状态。归约顺序变化可能带来数值差异。后续同配置中断时，保留新标记并用 `bash tune.sh resume`。切换前不要执行 `start`，该命令会开始新的完整实验。
 
-## 相比上次改了什么
+## 相比原树基线改了什么
 
-| 项目 | 上次原树实验 | 本次调参 |
+| 项目 | 原树基线 | 本次调参 |
 |---|---:|---:|
 | 全局有效 batch | 320 | **128** |
 | 优化器更新次数 | 9,039 | **22,597** |
@@ -106,7 +139,7 @@ bash tune.sh check && bash tune.sh probe && bash tune.sh probe-resume &&
 
 ## 可选评测
 
-默认 `NAV2_EVAL=0`。沿用上次 Habitat 环境并导出 `NAV2_SIM_PYTHON`、`NAV2_EVAL_EPISODES`、`NAV2_EVAL_SCENES` 等变量，训练前设 `NAV2_EVAL=1` 可每 400 步及末步跑 128 条闭环。评测最多使用前 4 张可见卡。显存紧张时可在训练退出后单独运行。
+默认 `NAV2_EVAL=0`。沿用基线的 Habitat 环境并导出 `NAV2_SIM_PYTHON`、`NAV2_EVAL_EPISODES`、`NAV2_EVAL_SCENES` 等变量，训练前设 `NAV2_EVAL=1` 可每 400 步及末步跑 128 条闭环。评测最多使用前 4 张可见卡。显存紧张时可在训练退出后单独运行。
 
 ```bash
 run="$NAV2_WORK/full/tree4-b128-r32-a64-lr100-head60-v2-dp4-m2"
