@@ -1,6 +1,17 @@
-# 港大 Tree4 B128 调参实验 · 闭环评测和最佳权重
+# 港大 Tree4 B128 · 原卡交替训练、闭环评测与 best / last
 
-**交给负责评测的 AI**　请在独立目录克隆本仓库，用已有训练环境和基座。找到当前正式 B128 输出目录，先执行 `plan`，核对数据、模拟器与分配到的空闲 GPU，跑 `smoke`。有专用空卡就用 `watch` 跟踪，没空卡就等训练释放后用 `finish` 补测。保留所有候选直到确认选优结果。禁止为此重启训练、重训、改 batch、改采样、删断点或挤占正在训练的卡。
+**给执行 AI 的指令**　只用当前训练作业分到的 GPU。不要搜索、申请或占用其他卡，不开 `watch`，不在训练计算时另跑推理。本次交接以本页为准。
+
+**每 400 步和末步**　先保存完整断点 → 所有训练进程暂停更新 → 在原卡上并行测当前权重的 128 条路线（最多 4 卡）→ 更新 `best` → 子进程退出后立即续训（末步进入验收）。训练模型、优化器常驻，正常情况下每轮只重启评测子进程。训练结束后在**同一作业、同一批卡**上补齐历史缺测，核验 `best` 和 `last` 后交付。
+
+| 当前状态 | 操作 |
+| --- | --- |
+| 正在训练，尚未接入本页流程 | 边训边做第 1～3 节和第 4.1 节的 CPU 准备。确认可保留原卡后，在下个完整断点按 4.2 一次性切换。 |
+| 已按本页接入 | 继续原作业，检查 4.3 的日志与结果。不要再起第二个训练或评测进程。 |
+| 已到 22,597 步 | 保留原分配，跳过补丁与续训，直接按 4.4 验收。若已经应用补丁，沿用相同副本和输出目录。 |
+| 无法在原分配内安全切换 | 保持现有训练，预先安排在同一作业内训练退出后接 4.4。若原卡分配已结束，报告状态，不自行找卡。 |
+
+**如何接入**　原版 `NAV2_EVAL=1` 能暂停更新跑评测，但没有接入可核验的选优流程。给另一个终端设置变量也不会改变正在运行的进程。第 4.1 节给出独立工作副本的接入补丁。下方补丁已做 CPU 模拟检查。实际显存余量和切换耗时需在港大原卡上验证。只在有原作业操作权限且配置吻合时切换。不得从头重训、改变训练卡数、单卡 batch、累积次数、采样、学习率或删除断点。
 
 ## 怎么选
 
@@ -8,17 +19,18 @@
 - 训练每 200 步保存一次。固定评测 400、800、…、22,400 和末步 22,597，共 **57 个候选**。这里的 best 指这 57 个检查点中验证表现最好的一份。发现缺失会列出步数。只拿到最后一份权重时无法找回历史最佳。
 - 固定 [128 条 R2R val_unseen](config/panel128.json)。90°，640×480，前进 0.25 m，转向 15°，一次决策最多 4 个动作，遇 STOP 立即截断。每条最多 300 个原子动作，执行 STOP 且终点距离严格小于 3 m 才算成功。按原协议用最多 8 张历史图，近期 4 张各 48 tokens，早期各 12，不输入历史动作。
 - 优先按 **成功条数最高** 排序，平局取 SPL 更高，再平局取更早的步数。完整 128 条逐决策轨迹通过复核后才纳入。4 条冒烟、未完成、训练 loss、640 条外部评测均不参与。样本固定，重复挑选会带来选择偏差。另报 640 条时请披露与本面板的重叠，最好单列未参与选模的路线。
-- 原训练启动时即使 `NAV2_EVAL=0` 也能补测。不要再另开一个训练作业。建议沿用 `NAV2_EVAL=0` 配合本工具，避免两套评测重复占卡。老版在线结果没有绑定完整权重哈希，本工具只续用自己的可核验记录。
+- 只有同一选优目录下通过权重哈希和轨迹复核的结果能复用。旧在线评测缺少这类记录，对应历史步数留到最后补测。请保留原始候选、`resume.pt` 和评测目录。
 
 ## 1. 选定权重目录
 
-在港大既有 Python 3.12 训练环境另开一个终端，保留模型依赖及 GPU 驱动。下方路径按实际机器替换，使用绝对路径。无需重建训练集和 804 GB 视觉缓存。
+在港大既有 Python 3.12 训练环境用 Bash 准备。以下路径与变量需在原作业的切换终端中同样生效。下方路径按实际机器替换，使用绝对路径。无需重建训练集和 804 GB 视觉缓存。
 
 ```bash
 git clone https://github.com/WaltzZ105/nav2-simplevln-tree4-tune-b128.git nav2-eval128
 cd nav2-eval128
 sha256sum -c SHA256SUMS
 export NAV2_PEER_ROOT=/path/to/original-code
+export NAV2_DATA=/path/to/tree4-data
 export NAV2_MODEL=/path/to/Qwen3.5-4B
 export NAV2_WORK=/path/to/previous-work
 export EVAL_HOME=/path/to/persistent/private-eval128
@@ -31,12 +43,12 @@ find "$NAV2_WORK/full" -maxdepth 2 -path '*/tree4-b128-*/config.json' -print
 
 ```bash
 RUN="$NAV2_WORK/full/tree4-b128-r32-a64-lr100-head60-v2-dp4-m2"
-OUT="$EVAL_HOME/selection-b128"
+OUT="$EVAL_HOME/selection-b128-same-gpu"
 ARGS=(--run "$RUN" --out "$OUT")
 bash best.sh plan "${ARGS[@]}"
 ```
 
-如果曾用 `tune.sh switch` 更换卡数或单卡批量，需给出同一实验从最早到最新的全部分段。把上面的数组换成 `ARGS=(--run "$RUN1" --run "$RUN2" --out "$OUT")`。程序按 `SWITCH.json` 切分更新区间，切换点归前一段。配置相同的不同实验仍须人工核对血缘，旧切换文件没有父权重哈希。更换分段前先停独立的评测进程。保留训练和检查点，重开评测时给出所有分段。若回退覆盖已评测的步数，另选全新 OUT。不同实验、不同面板不要共用目录。
+如果原实验分过段，令 `RUN` 指向当前段，按时间顺序传入 `ARGS=(--run "$RUN1" --run "$RUN" --out "$OUT")`，有更多段就依次列全。确保最后四个参数是 `--run "$RUN" --out "$OUT"`。核对各段 `SWITCH.json` 与训练日志，切换点归前段。新流程首次选空的持久化 `OUT`，此后始终使用同一路径和同一份评测代码。`plan` 里的 `missing` 包含未来步数。
 
 ## 2. 准备 128 条数据
 
@@ -71,28 +83,145 @@ source "$EVAL_HOME/sim/use-sim.sh"
 
 安装版本为 Python 3.9、[Habitat-Sim 0.2.4](https://anaconda.org/aihabitat/habitat-sim) headless、[Habitat-Lab v0.2.4](https://github.com/facebookresearch/habitat-lab/tree/v0.2.4)、NumPy 1.26.1、Gym 0.22.0。模型侧需要原版 ms-swift，`NAV2_PEER_ROOT/third_party/ms-swift` 应存在，或沿用原训练的 PYTHONPATH。若 EGL 初始化失败，先核实显卡分配、驱动和容器图形库。禁止用黑图、缓存图片或开环指标代替闭环。
 
-## 4. 实际运行
+## 4. 在原作业内切换
+
+### 4.1 训练继续运行时，先在独立副本完成准备
+
+确认 `NAV2_PEER_ROOT` 下有原版依赖。用 `git diff` 或文件比对核实副本与当前正式训练的数据读取、模型、优化器、布局和断点格式一致。保留原启动脚本与配置。原卡清单从训练作业继承，禁止按机器上的 GPU 编号重新指定。首次接入时只在新克隆的 `nav2-eval128` 中应用下方补丁，原训练目录保持不变。
+
+<details>
+<summary>展开并执行一次，接入当前步评测与自动选优</summary>
+
+补丁让 rank 0 调用 `best.sh scan`，只给子进程传本次步数与原卡列表。其他进程等待并同步状态。评测进程正常返回非零时记录失败，后续评测推迟到 `finish`，训练继续。已有结果仍由 `best128.py` 复核。先核对原始文件校验和，再应用补丁，记录差异，后续 `smoke`、在线评测和 `finish` 必须在同一个副本运行。
 
 ```bash
-# 下面 0 仅为示例。请指定调度器实际分配的 1 到 4 张专用卡
-export CUDA_VISIBLE_DEVICES=0
-bash best.sh smoke "${ARGS[@]}"
+(
+set -e
+sha256sum -c SHA256SUMS
+cat > "$EVAL_HOME/same-gpu.patch" <<'PATCH'
+--- a/best128.py
++++ b/best128.py
+@@ -266,7 +266,13 @@
+     result = report(root, total, rows)
+     while not result["complete"]:
+         ended_at_start = (roots[-1] / "COMPLETE.json").is_file()
+-        for step in planned:
++        todo = planned
++        if a.command == "scan" and "NAV2_BEST_STEP" in os.environ:
++            current = int(os.environ["NAV2_BEST_STEP"])
++            if current not in planned or not locate(runs, current)[0].is_file():
++                raise ValueError(f"Bad or missing online checkpoint {current}")
++            todo = [current]
++        for step in todo:
+             if step in finished:
+                 continue
+             path, sig = locate(runs, step)
+--- a/training/megatron/nav2_megatron_trainer.py
++++ b/training/megatron/nav2_megatron_trainer.py
+@@ -252,9 +252,34 @@
+         if os.environ["NAV2_EVAL"] == "1" and (not tuning.MODE or step == N_STEPS or step % 400 == 0):
+             torch.cuda.empty_cache()
+             dist.barrier()
++            if getattr(self, "_defer_panel", False):
++                return
++            done = torch.zeros(1, device="cuda", dtype=torch.int32)
++            proc = None
+             if dist.get_rank() == 0:
+-                command = [sys.executable, str(HERE / "evaluate.py"), str(output / "nav2.pt")]
+-                if SMOKE:
+-                    command += ["--limit", "4"]
+-                subprocess.run(command, check=True)
++                try:
++                    args = json.loads(os.environ["NAV2_BEST_ARGS"])
++                    if Path(args[-3]).resolve() != OUTPUT.resolve() or args[-2] != "--out":
++                        raise ValueError("Last --run must match the resumed training output")
++                    ids = os.environ["CUDA_VISIBLE_DEVICES"].split(",")[:4]
++                    env = dict(os.environ, CUDA_VISIBLE_DEVICES=",".join(ids),
++                               NAV2_BEST_STEP=str(step))
++                    proc = subprocess.Popen(["bash", str(HERE / "best.sh"), "scan", *args], env=env)
++                except Exception as exc:
++                    print("Cannot start evaluation", repr(exc), flush=True)
++                    done.fill_(-1)
++            while True:
++                if proc is not None:
++                    try:
++                        done.fill_(1 if proc.wait(timeout=3) == 0 else -1)
++                    except subprocess.TimeoutExpired:
++                        pass
++                dist.broadcast(done, src=0)
++                status = done.item()
++                if status:
++                    break
++            if status < 0:
++                self._defer_panel = True
++                if dist.get_rank() == 0:
++                    print("Defer evaluation to finish from step", step, flush=True)
+             dist.barrier()
+PATCH
+git apply --check "$EVAL_HOME/same-gpu.patch"
+git apply "$EVAL_HOME/same-gpu.patch"
+git diff --check
+git diff --stat
+python -B -m unittest discover -s tests -p test_best128.py
+)
 ```
 
-冒烟只跑 4 条，优先用已保存的正式候选，也支持先拿第 200 步做测试。检查 `$OUT/smoke` 中的模型、模拟器日志、逐路线结果和图像异常记录。无任何导出时先等第 200 步。确认通过后，下列命令按需选一条。长期任务请用机器的任务队列或持久终端。
+</details>
+
+任意一项失败都先保持原训练。核对差异仅涉及 `best128.py` 的当前步过滤和 `training/megatron/nav2_megatron_trainer.py` 的评测调用。不要往正在运行的代码目录覆盖文件。保持 `NAV2_MICRO`、`NAV2_TAG`（原来没设就保持未设）、训练环境和原分配不变。接下来在原作业环境准备变量，**暂不启动 GPU 进程**。
 
 ```bash
-# 有专用评测卡。补测历史权重，每 45 秒检查新导出，测完全部候选后退出
-bash best.sh watch "${ARGS[@]}"
-
-# 只补测当前已保存的候选，结束后释放评测卡
-bash best.sh scan "${ARGS[@]}"
-
-# 训练结束后补齐并严格验收，有任何缺失就返回非零退出码
-bash best.sh finish "${ARGS[@]}"
+export NAV2_EVAL_EPISODES="$NAV2_PANEL_DIR/val_unseen.json.gz"
+export NAV2_EVAL_SCENES="$NAV2_PANEL_DIR"
+export NAV2_EVAL=1
+unset NAV2_BEST_STEP
+export NAV2_BEST_ARGS="$(python -B -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "${ARGS[@]}")"
+bash tune.sh plan
+bash tune.sh check
+bash best.sh plan "${ARGS[@]}"
 ```
 
-没有空闲卡就保留原断点，待训练释放后直接用 `finish`。可在另一台获授权的机器上挂载同一份只读权重目录，OUT 使用独立持久盘。不要清理正在排队的 `checkpoint-*/nav2.pt`。脚本逐个验证导出及其哈希，保留每次刷新最佳的权重和末步副本，最坏情况下约 39 GiB，轨迹另计。输入路径和评测版本要稳定。失败后查 `traces/step-*/eval-*/model-*.log` 和 `sim-*.log`，修复后重复原命令。已验收的轨迹会重新计分，成功完成的候选无需重新推理。
+确认 `tune.sh check` 的输出目录就是当前 `RUN`，单卡 batch × 原卡数 × 累积次数与原日志一致且等于 128。对比 `config.json`，检查基座、数据、缓存、标签、调度器及作业剩余时间。预留评测档案空间，权重副本最坏约 39 GiB，轨迹另计。
+
+### 4.2 只在首次接入时切换一次
+
+1. 等下个 `TREE4 SAVED n`。核实 `LATEST_CHECKPOINT.json`、`checkpoint-n/nav2.pt` 和可信的 `resume.pt` 同步到同一步。确认 `resume.pt` 含优化器、调度器、各卡随机状态和样本游标。仅在 `0 < n < 22597` 时续训。末步直接进入 4.4。
+2. 用原作业管理方式在该保存边界结束旧训练进程组，保留作业及 GPU 分配。确认所有旧 rank 都已退出、训练锁已释放，再复核断点。不得取消资源分配、强杀、让两个训练进程共用输出目录，或用 `SIGSTOP` 把训练显存占住。无法安全交接就保持原训练，按 4.4 收尾。
+3. 用原卡做一次 4 条冒烟，检查 `$OUT/smoke` 的模型、模拟器及轨迹日志。冒烟不计入正式结果。若失败，原卡按原启动环境和原配置从完整断点恢复，缺测留到 4.4。不得降低 batch。
+
+```bash
+# 冒烟和最终补测都只在训练进程退出后调用。子 shell 不改变训练的可见卡。
+panel_on_train_gpus() (
+    : "${CUDA_VISIBLE_DEVICES:?必须继承原作业可见卡}"
+    IFS=, read -r -a ids <<< "$CUDA_VISIBLE_DEVICES"
+    IFS=,
+    export CUDA_VISIBLE_DEVICES="${ids[*]:0:4}"
+    bash best.sh "$1" "${ARGS[@]}"
+)
+panel_on_train_gpus smoke
+```
+
+### 4.3 续训并自动收尾
+
+仅在 4.2 通过后执行下面一条命令。在原作业脚本内保留整个命令链，避免训练一结束就归还 GPU。使用 `resume`，不要执行 `start`、`train` 或 `switch`。
+
+```bash
+bash tune.sh resume && panel_on_train_gpus finish
+```
+
+- 核验 `TREE4 START` 从刚保存的步数恢复，游标和学习率连续，日志显示 `online eval=1`、原卡列表和全局 128。每 200 步照常保存，每 400 步和末步在线评测。例如从第 2,000 步接入，下次评测是 2,400 步，前面缺测的候选在训练退出后补齐。
+- 第一次在线切换记录保存时间、评测起止、显存峰值和下一训练步时间。核对 `$OUT/receipts/<step>.json`、`scores.csv`、`status.json`，确认只新增当前步并且下一步训练自动继续。已验收的权重无需再次推理。
+- 模型和优化器常驻仍占显存，冒烟不能证明同卡并存一定可行。评测子进程仍需加载模型。若出现 `Defer evaluation to finish`，检查 `$OUT/traces/step-*/eval-*/` 下的模型与模拟器日志，保留缺测清单。若训练进程也异常退出，先核对原卡与最近完整断点，再按原配置恢复，禁止另起一份训练。
+
+### 4.4 已训完或需要补齐历史结果
+
+4.3 已自动串接 `finish`，成功时直接看第 5 节。仅做事后补测时，完成第 1～3 节，沿用已有选优副本或在干净副本使用新的 `OUT`，定义 4.2 的 `panel_on_train_gpus` 函数并通过冒烟。在训练进程已退出且仍持有原 GPU 分配时执行以下命令。
+
+```bash
+panel_on_train_gpus finish
+```
+
+`finish` 逐个补齐历史和末步，复核已完成项，缺失或失败时返回非零。按日志修复后用同一副本、同一 `OUT` 重跑 `finish`。不要把训练脚本的 `COMPLETE.json` 当作选优完成标志。若有缺少的权重，请列出具体步数，不要重训或伪造结果。
 
 ## 5. 交付
 
